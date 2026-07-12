@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GradeBridge</title>
+    <link rel="stylesheet" href="popup.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="logo">
+                <img src="../icon.png" alt="GradeBridge" width="32" height="32">
+            </div>
+            <h1>GradeBridge</h1>
+        </header>
+
+        <main>
+            <div class="welcome-banner">
+                <h3>Welcome, RMMC Faculty!</h3>
+                <p>Ramon Magsaysay Memorial Colleges Grading Assistant</p>
+            </div>
+            
+            <details class="manual">
+                <summary>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                    How to use GradeBridge
+                </summary>
+                <div class="manual-content">
+                    <ol>
+                        <li>Open the specific Grading Modal on the RMMC portal.</li>
+                        <li>Copy a block of grades from your Google Sheet or Excel.</li>
+                        <li>Paste the grades into the box below.</li>
+                        <li>Click <b>Fill Grades</b> and let the bot work!</li>
+                    </ol>
+                </div>
+            </details>
+
+            <textarea id="gradeData" placeholder="Paste grades here...&#10;(e.g., 93    93    83    90)"></textarea>
+            
+            <button id="fillBtn">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                Fill Grades
+            </button>
+            
+            <div id="status" class="hidden"></div>
+        </main>
+        
+        <footer>
+            Secure Local Transfer
+        </footer>
+    </div>
+    <script src="popup.js"></script>
+</body>
+</html>
