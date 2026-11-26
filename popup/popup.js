@@ -33,20 +33,31 @@ document.addEventListener('DOMContentLoaded', () => {
             await chrome.debugger.attach({ tabId: tab.id }, '1.3');
             attached = true;
             let changed = 0;
-            for (const target of targets.rows) {
+            for (let index = 0; index < rows.data.length; index++) {
+                const target = await readRowTarget(tab.id, index, rows.data[index]);
+                if (!target?.success) {
+                    throw new Error(`Could not locate the grade row ${index + 1}.`);
+                }
                 await editRow(tab.id, target.x, target.y, target.values);
                 await delay(180);
             }
             let mismatches = await readMismatches(tab.id, rows.data);
             for (const mismatch of mismatches) {
-                await editCell(tab.id, mismatch.x, mismatch.y, mismatch.value);
+                const target = await readCellTarget(tab.id, mismatch.row - 1, mismatch.gradeIndex);
+                if (!target?.success) {
+                    throw new Error(`Could not locate ${mismatch.column} for row ${mismatch.row}.`);
+                }
+                await editCell(tab.id, target.x, target.y, mismatch.value);
             }
             mismatches = await readMismatches(tab.id, rows.data);
             if (mismatches.length) {
                 const first = mismatches[0];
                 throw new Error(`Could not verify ${first.column} for row ${first.row}.`);
             }
-            changed = targets.cells.length;
+            changed = rows.data.reduce(
+                (total, row) => total + row.slice(0, 3).filter(value => String(value ?? '').trim() !== '').length,
+                0
+            );
             await chrome.debugger.detach({ tabId: tab.id });
             attached = false;
             show(`Success! Updated ${changed} grade cells.`, 'success');
@@ -95,16 +106,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
                 await typeText(tabId, value);
             }
-            const key = index === values.length - 1 ? 'Enter' : 'Tab';
-            const code = key;
-            await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchKeyEvent', {
-                type: 'keyDown', key, code, windowsVirtualKeyCode: key === 'Tab' ? 9 : 13
-            });
-            await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchKeyEvent', {
-                type: 'keyUp', key, code, windowsVirtualKeyCode: key === 'Tab' ? 9 : 13
-            });
+            const isFinal = index === values.length - 1;
+            if (!isFinal) {
+                await pressKey(tabId, 'Tab', 9);
+            } else {
+                // A real click commits the editor without triggering the
+                // portal's Enter-to-next-row navigation.
+                await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent', {
+                    type: 'mousePressed', x, y, button: 'left', clickCount: 1
+                });
+                await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent', {
+                    type: 'mouseReleased', x, y, button: 'left', clickCount: 1
+                });
+            }
             // Give the portal time to accept the edit and update its save state.
-            await delay(key === 'Enter' ? 650 : 350);
+            await delay(isFinal ? 650 : 350);
         }
     }
 
@@ -125,11 +141,13 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         await typeText(tabId, value);
         await delay(200);
-        await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchKeyEvent', {
-            type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13
+        // Commit with a click instead of Enter so the grid does not jump to
+        // another row after a retry.
+        await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent', {
+            type: 'mousePressed', x, y, button: 'left', clickCount: 1
         });
-        await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchKeyEvent', {
-            type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13
+        await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent', {
+            type: 'mouseReleased', x, y, button: 'left', clickCount: 1
         });
         await delay(650);
     }
@@ -141,6 +159,24 @@ document.addEventListener('DOMContentLoaded', () => {
             args: [data]
         });
         return result?.[0]?.result || [];
+    }
+
+    async function readRowTarget(tabId, rowIndex, values) {
+        const result = await chrome.scripting.executeScript({
+            target: { tabId },
+            func: prepareGradeTarget,
+            args: [rowIndex, values]
+        });
+        return result?.[0]?.result;
+    }
+
+    async function readCellTarget(tabId, rowIndex, gradeIndex) {
+        const result = await chrome.scripting.executeScript({
+            target: { tabId },
+            func: prepareGradeTarget,
+            args: [rowIndex, null, gradeIndex]
+        });
+        return result?.[0]?.result;
     }
 
     async function selectAll(tabId) {
@@ -155,6 +191,15 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchKeyEvent', {
             type: 'keyUp', key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17
+        });
+    }
+
+    async function pressKey(tabId, key, windowsVirtualKeyCode) {
+        await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchKeyEvent', {
+            type: 'keyDown', key, code: key, windowsVirtualKeyCode
+        });
+        await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchKeyEvent', {
+            type: 'keyUp', key, code: key, windowsVirtualKeyCode
         });
     }
 
@@ -191,29 +236,29 @@ function collectGradeTargets(data) {
     if (columns.some(index => index === undefined)) return { success: false, error: 'Could not locate Prelim, Midterm, and Final columns.' };
     const studentRows = [...table.querySelectorAll('tbody tr')].filter(row => row.querySelector('.eg-student-no'));
     if (studentRows.length < data.length) return { success: false, error: 'Could not locate enough student rows.' };
-    const targets = [];
-    const cells = [];
-    for (let rowIndex = 0; rowIndex < data.length; rowIndex++) {
-        const rowCells = studentRows[rowIndex].children;
-        const cell = rowCells[columns[0]];
-        if (!cell) continue;
-        const rect = cell.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) continue;
-        const values = data[rowIndex].slice(0, 3).map(value => String(value ?? '').trim());
-        targets.push({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, values });
-        for (let gradeIndex = 0; gradeIndex < columns.length; gradeIndex++) {
-            const gradeCell = rowCells[columns[gradeIndex]];
-            const gradeRect = gradeCell?.getBoundingClientRect();
-            if (gradeCell && gradeRect?.width > 0 && gradeRect?.height > 0 && values[gradeIndex] !== '') {
-                cells.push({
-                    x: gradeRect.left + gradeRect.width / 2,
-                    y: gradeRect.top + gradeRect.height / 2,
-                    value: values[gradeIndex]
-                });
-            }
-        }
+    return { success: true, rowCount: studentRows.length, columns };
+}
+
+function prepareGradeTarget(dataRowIndex, values, gradeIndex = 0) {
+    const container = document.querySelector('#editFinalGradeModalData');
+    const table = container?.querySelector('.ht_master table.htCore');
+    if (!container || !table) return { error: 'Could not find the open grade-entry modal.' };
+    const headers = [...(table.querySelector('thead tr')?.children || [])].map(cell => cell.textContent.trim().toLowerCase());
+    const aliases = [['prelim grade', 'prelim'], ['midterm grade', 'midterm'], ['final grade', 'final']];
+    const columns = aliases.map(names => names.map(name => headers.indexOf(name)).find(index => index >= 0));
+    const rows = [...table.querySelectorAll('tbody tr')].filter(row => row.querySelector('.eg-student-no'));
+    const row = rows[dataRowIndex];
+    const column = columns[gradeIndex];
+    const cell = row?.children[column];
+    if (!cell || column === undefined) return { error: 'Could not locate the requested grade cell.' };
+    cell.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'nearest' });
+    const rect = cell.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return { error: 'The requested grade cell is not visible.' };
+    const target = { success: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    if (Array.isArray(values)) {
+        target.values = values.slice(0, 3).map(value => String(value ?? '').trim());
     }
-    return { success: true, rows: targets, cells };
+    return target;
 }
 
 function verifyGradeTargets(data) {
@@ -240,13 +285,11 @@ function verifyGradeTargets(data) {
             if (!expected) continue;
             const cell = cells[columns[gradeIndex]];
             if (!cell || !sameGrade(cell.textContent, expected)) {
-                const rect = cell?.getBoundingClientRect();
                 mismatches.push({
                     row: rowIndex + 1,
                     column: ['Prelim', 'Midterm', 'Final'][gradeIndex],
                     value: expected,
-                    x: rect ? rect.left + rect.width / 2 : 0,
-                    y: rect ? rect.top + rect.height / 2 : 0
+                    gradeIndex
                 });
             }
         }

@@ -10,12 +10,6 @@
     "default_popup": "popup/popup.html",
     "default_icon": "icon.png"
   },
-  "permissions": [
-    "activeTab",
-    "scripting",
-    "debugger"
-  ],
-  "host_permissions": [
-    "*://*.rmmcmain.com/*"
-  ]
+  "permissions": ["activeTab", "scripting", "debugger"],
+  "host_permissions": ["*://*.rmmcmain.com/*"]
 }
