@@ -4,6 +4,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const status = document.getElementById('status');
     const rowCount = document.getElementById('rowCount');
     if (!fillButton || !input || !status) return;
+    const originalButton = fillButton.innerHTML;
 
     input.addEventListener('input', () => {
         const count = input.value.split(/\r?\n/).filter(line => line.trim()).length;
@@ -16,24 +17,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
         let tab;
         let attached = false;
+        setBusy(true);
+        show(`Preparing ${rows.data.length} student rows…`, 'working');
         try {
             [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
             if (!tab?.id || !tab.url?.includes('rmmcmain.com')) {
-                return show('Open the RMMC grading page first.', 'error');
+                throw new Error('Open the RMMC grading page first.');
             }
 
+            show('Reading the grade table…', 'working');
             const [targetResult] = await chrome.scripting.executeScript({
                 target: { tabId: tab.id },
                 func: collectGradeTargets,
                 args: [rows.data]
             });
             const targets = targetResult?.result;
-            if (!targets?.success) return show(targets?.error || 'Could not read the grade table.', 'error');
+            if (!targets?.success) throw new Error(targets?.error || 'Could not read the grade table.');
 
+            show('Connected. Starting grade entry…', 'working');
             await chrome.debugger.attach({ tabId: tab.id }, '1.3');
             attached = true;
             let changed = 0;
             for (let index = 0; index < rows.data.length; index++) {
+                show(`Editing row ${index + 1} of ${rows.data.length}…`, 'working');
                 const target = await readRowTarget(tab.id, index, rows.data[index]);
                 if (!target?.success) {
                     throw new Error(`Could not locate the grade row ${index + 1}.`);
@@ -41,14 +47,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 await editRow(tab.id, target.x, target.y, target.values);
                 await delay(180);
             }
+            show('Checking that all grade values were committed…', 'working');
             let mismatches = await readMismatches(tab.id, rows.data);
-            for (const mismatch of mismatches) {
+            for (let index = 0; index < mismatches.length; index++) {
+                const mismatch = mismatches[index];
+                show(`Correcting cell ${index + 1} of ${mismatches.length} (${mismatch.column}, row ${mismatch.row})…`, 'working');
                 const target = await readCellTarget(tab.id, mismatch.row - 1, mismatch.gradeIndex);
                 if (!target?.success) {
                     throw new Error(`Could not locate ${mismatch.column} for row ${mismatch.row}.`);
                 }
                 await editCell(tab.id, target.x, target.y, mismatch.value);
             }
+            show('Running final verification…', 'working');
             mismatches = await readMismatches(tab.id, rows.data);
             if (mismatches.length) {
                 const first = mismatches[0];
@@ -65,9 +75,18 @@ document.addEventListener('DOMContentLoaded', () => {
             if (attached && tab?.id) {
                 try { await chrome.debugger.detach({ tabId: tab.id }); } catch (_) { }
             }
-            show(`Error: ${error.message}`, 'error');
+            show(`Stopped: ${error.message}`, 'error');
+        } finally {
+            setBusy(false);
         }
     });
+
+    function setBusy(isBusy) {
+        fillButton.disabled = isBusy;
+        input.disabled = isBusy;
+        fillButton.innerHTML = isBusy ? 'Working…' : originalButton;
+        fillButton.setAttribute('aria-busy', String(isBusy));
+    }
 
     function show(message, type) {
         status.textContent = message;
