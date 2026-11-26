@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "GradeBridge",
-  "version": "1.0",
+  "version": "1.0.1",
   "description": "Securely autofill student grades from Google Sheets or Excel to the school portal.",
   "icons": {
     "128": "icon.png"
@@ -12,7 +12,8 @@
   },
   "permissions": [
     "activeTab",
-    "scripting"
+    "scripting",
+    "debugger"
   ],
   "host_permissions": [
     "*://*.rmmcmain.com/*"
